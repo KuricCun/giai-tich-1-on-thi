@@ -1,4 +1,4 @@
-import React, { useMemo, useState, useEffect } from 'react';
+import React, { useMemo, useState, useEffect, useCallback, useRef } from 'react';
 import {
   CheckSquare,
   Square,
@@ -51,10 +51,143 @@ interface Props {
 }
 
 const CHAPTERS: readonly ChapterNum[] = [1, 2, 3, 4, 5];
+const BANK_PAGE_SIZE = 24;
 
 function getBankItemProgressKey(item: ChapterBankItem): string {
   return item.source === 'sbt' ? (item.question.sbtKey ?? item.id) : item.id;
 }
+
+interface BankItemCardProps {
+  item: ChapterBankItem;
+  isDone: boolean;
+  showBilingual: boolean;
+  onSelect: (id: string) => void;
+}
+
+const BankItemCard: React.FC<BankItemCardProps> = React.memo(
+  ({ item, isDone, showBilingual, onSelect }) => {
+    const topicMeta = TOPIC_META[item.question.topic];
+    const translation = getQuestionTranslation(item.question.id);
+    const patternLabel = item.sbtMatch?.patternTag || item.patternTag;
+
+    return (
+      <div
+        role="button"
+        tabIndex={0}
+        onClick={() => onSelect(item.id)}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter' || e.key === ' ') {
+            e.preventDefault();
+            onSelect(item.id);
+          }
+        }}
+        className={`cv-card group flex cursor-pointer flex-col justify-between rounded-xl border p-4 text-left transition hover:border-teal-500 hover:shadow-xs dark:hover:border-teal-500 ${
+          isDone
+            ? 'border-emerald-300/90 bg-emerald-50/30 dark:border-emerald-800/70 dark:bg-emerald-950/15'
+            : 'border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900'
+        }`}
+      >
+        <div>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span
+                className={`rounded-md border px-2 py-0.5 font-mono text-[11px] font-bold ${topicMeta.badgeClass}`}
+              >
+                Ch.{item.chapter} •{' '}
+                {item.source === 'official-exam'
+                  ? `Câu ${item.question.number}`
+                  : item.question.sbtKey ?? `Bài ${item.question.number}`}
+              </span>
+
+              {item.source === 'official-exam' ? (
+                <span className="inline-flex items-center gap-1 rounded-full border border-indigo-300 bg-indigo-50 px-2 py-0.5 text-[10px] font-bold text-indigo-900 dark:border-indigo-700/60 dark:bg-indigo-950/60 dark:text-indigo-300">
+                  <FileCheck2 className="h-2.5 w-2.5" />
+                  Đề thi thật
+                </span>
+              ) : (
+                item.sbtMatch && (
+                  <span
+                    className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-bold ${
+                      item.sbtMatch.level === 'exact'
+                        ? 'border-amber-300 bg-amber-100 text-amber-900 dark:border-amber-700/60 dark:bg-amber-950/60 dark:text-amber-300'
+                        : 'border-sky-300 bg-sky-100 text-sky-900 dark:border-sky-700/60 dark:bg-sky-950/60 dark:text-sky-300'
+                    }`}
+                  >
+                    {item.sbtMatch.level === 'exact' ? (
+                      <>
+                        <Flame className="h-2.5 w-2.5" />
+                        Trùng sát đề
+                      </>
+                    ) : (
+                      <>
+                        <Target className="h-2.5 w-2.5" />
+                        Cùng dạng thi
+                      </>
+                    )}
+                  </span>
+                )
+              )}
+
+              {item.language === 'en' && (
+                <span className="inline-flex items-center gap-0.5 rounded-full border border-sky-300 bg-sky-50 px-1.5 py-0.5 text-[10px] font-bold text-sky-800 dark:border-sky-700/60 dark:bg-sky-950/60 dark:text-sky-300">
+                  <Globe className="h-2.5 w-2.5" />
+                  EN
+                </span>
+              )}
+            </div>
+
+            {isDone && (
+              <span className="inline-flex items-center gap-1 rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-bold text-emerald-800 dark:bg-emerald-950/70 dark:text-emerald-300">
+                <CheckCircle2 className="h-3 w-3" />
+                Đã làm
+              </span>
+            )}
+          </div>
+
+          <div className="mt-2 text-xs font-bold text-teal-800 dark:text-teal-300">
+            {patternLabel ? `Dạng: ${patternLabel}` : item.sourceLabel}
+          </div>
+
+          <div className="mt-1.5 line-clamp-2 text-xs leading-relaxed text-slate-700 dark:text-slate-300">
+            <MathText text={item.question.text} />
+          </div>
+
+          {showBilingual && translation && (
+            <div className="mt-1.5 line-clamp-2 rounded border border-sky-200/70 bg-sky-50/40 px-2 py-1 text-[11px] leading-relaxed text-slate-700 dark:border-sky-900/50 dark:bg-sky-950/20 dark:text-slate-300">
+              <span className="mr-1 font-mono text-[9.5px] font-bold uppercase text-sky-700 dark:text-sky-400">
+                {translation.lang === 'en' ? 'EN:' : 'VI:'}
+              </span>
+              <MathText text={translation.text} />
+            </div>
+          )}
+        </div>
+
+        <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-2.5 dark:border-slate-800">
+          <div className="flex flex-wrap items-center gap-1">
+            {item.sbtMatch ? (
+              item.sbtMatch.examRefs.slice(0, 3).map((ref) => (
+                <span
+                  key={ref}
+                  className="rounded border border-slate-200 bg-slate-50 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-slate-600 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300"
+                >
+                  {ref}
+                </span>
+              ))
+            ) : (
+              <span className="rounded border border-slate-200 bg-slate-50 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-slate-600 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300">
+                {item.sourceLabel}
+              </span>
+            )}
+          </div>
+          <span className="inline-flex items-center gap-1 text-[11px] font-bold text-teal-700 group-hover:underline dark:text-teal-400">
+            Làm bài
+            <ArrowRight className="h-3 w-3" />
+          </span>
+        </div>
+      </div>
+    );
+  }
+);
 
 export const ChaptersView: React.FC<Props> = ({
   completedSbtIds,
@@ -73,6 +206,7 @@ export const ChaptersView: React.FC<Props> = ({
   const [bankLang, setBankLang] = useState<'all' | 'vi' | 'en'>('all');
   const [bankPattern, setBankPattern] = useState<string>('all');
   const [unansweredOnly, setUnansweredOnly] = useState(false);
+  const [visibleCount, setVisibleCount] = useState(BANK_PAGE_SIZE);
 
   // Sub-tab 2: Checklist SBT Đã Ra Thi
   const [sbtChapterFilter, setSbtChapterFilter] = useState<'all' | ChapterNum>('all');
@@ -163,6 +297,33 @@ export const ChaptersView: React.FC<Props> = ({
         return true;
       }),
     [bankChapter, bankSource, bankLang, bankPattern, unansweredOnly, completedSet]
+  );
+
+  useEffect(() => {
+    setVisibleCount(BANK_PAGE_SIZE);
+  }, [bankChapter, bankSource, bankLang, bankPattern, unansweredOnly]);
+
+  const filteredBankRef = useRef(filteredBankItems);
+  filteredBankRef.current = filteredBankItems;
+  const bankChapterRef = useRef(bankChapter);
+  bankChapterRef.current = bankChapter;
+
+  const handleOpenBankModal = useCallback((id: string) => {
+    const ch = bankChapterRef.current;
+    const modalTitle =
+      ch === 'all'
+        ? 'Ngân hàng câu đã ra thi (Ch. 1–5)'
+        : `Chương ${ch} — ${CHAPTER_META[ch].shortTitle}`;
+    setModalTarget({
+      customItems: filteredBankRef.current,
+      customTitle: modalTitle,
+      key: id,
+    });
+  }, []);
+
+  const visibleBankItems = useMemo(
+    () => filteredBankItems.slice(0, visibleCount),
+    [filteredBankItems, visibleCount]
   );
 
   // Stats for SBT Checklist sub-tab
@@ -629,146 +790,44 @@ export const ChaptersView: React.FC<Props> = ({
               Không có câu hỏi nào khớp bộ lọc hiện tại. Hãy nới lỏng điều kiện lọc ở trên.
             </div>
           ) : (
-            <div className="grid gap-3 md:grid-cols-2">
-              {filteredBankItems.map((item) => {
-                const progressKey = getBankItemProgressKey(item);
-                const isDone = completedSet.has(progressKey);
-                const topicMeta = TOPIC_META[item.question.topic];
-                const translation = getQuestionTranslation(item.question.id);
-                const patternLabel = item.sbtMatch?.patternTag || item.patternTag;
-                const modalTitle =
-                  bankChapter === 'all'
-                    ? 'Ngân hàng câu đã ra thi (Ch. 1–5)'
-                    : `Chương ${bankChapter} — ${CHAPTER_META[bankChapter].shortTitle}`;
-
-                return (
-                  <div
+            <div className="space-y-4">
+              <div className="grid gap-3 md:grid-cols-2">
+                {visibleBankItems.map((item) => (
+                  <BankItemCard
                     key={item.id}
-                    role="button"
-                    tabIndex={0}
-                    onClick={() =>
-                      setModalTarget({
-                        customItems: filteredBankItems,
-                        customTitle: modalTitle,
-                        key: item.id,
-                      })
-                    }
-                    onKeyDown={(e) => {
-                      if (e.key === 'Enter' || e.key === ' ') {
-                        e.preventDefault();
-                        setModalTarget({
-                          customItems: filteredBankItems,
-                          customTitle: modalTitle,
-                          key: item.id,
-                        });
-                      }
-                    }}
-                    className={`group flex cursor-pointer flex-col justify-between rounded-xl border p-4 text-left transition hover:border-teal-500 hover:shadow-xs dark:hover:border-teal-500 ${
-                      isDone
-                        ? 'border-emerald-300/90 bg-emerald-50/30 dark:border-emerald-800/70 dark:bg-emerald-950/15'
-                        : 'border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900'
-                    }`}
+                    item={item}
+                    isDone={completedSet.has(getBankItemProgressKey(item))}
+                    showBilingual={showBilingual}
+                    onSelect={handleOpenBankModal}
+                  />
+                ))}
+              </div>
+
+              {visibleCount < filteredBankItems.length && (
+                <div className="flex flex-wrap items-center justify-center gap-2.5 rounded-xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900">
+                  <span className="text-xs text-slate-600 dark:text-slate-400">
+                    Đang hiển thị{' '}
+                    <strong className="text-slate-900 dark:text-slate-100">
+                      {visibleBankItems.length}
+                    </strong>{' '}
+                    / {filteredBankItems.length} câu
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setVisibleCount((c) => c + BANK_PAGE_SIZE)}
+                    className="rounded-lg bg-teal-700 px-3.5 py-1.5 text-xs font-bold text-white transition hover:bg-teal-600 dark:bg-teal-600 dark:hover:bg-teal-500"
                   >
-                    <div>
-                      <div className="flex flex-wrap items-center justify-between gap-2">
-                        <div className="flex flex-wrap items-center gap-1.5">
-                          <span
-                            className={`rounded-md border px-2 py-0.5 font-mono text-[11px] font-bold ${topicMeta.badgeClass}`}
-                          >
-                            Ch.{item.chapter} •{' '}
-                            {item.source === 'official-exam'
-                              ? `Câu ${item.question.number}`
-                              : item.question.sbtKey ?? `Bài ${item.question.number}`}
-                          </span>
-
-                          {item.source === 'official-exam' ? (
-                            <span className="inline-flex items-center gap-1 rounded-full border border-indigo-300 bg-indigo-50 px-2 py-0.5 text-[10px] font-bold text-indigo-900 dark:border-indigo-700/60 dark:bg-indigo-950/60 dark:text-indigo-300">
-                              <FileCheck2 className="h-2.5 w-2.5" />
-                              Đề thi thật
-                            </span>
-                          ) : (
-                            item.sbtMatch && (
-                              <span
-                                className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-bold ${
-                                  item.sbtMatch.level === 'exact'
-                                    ? 'border-amber-300 bg-amber-100 text-amber-900 dark:border-amber-700/60 dark:bg-amber-950/60 dark:text-amber-300'
-                                    : 'border-sky-300 bg-sky-100 text-sky-900 dark:border-sky-700/60 dark:bg-sky-950/60 dark:text-sky-300'
-                                }`}
-                              >
-                                {item.sbtMatch.level === 'exact' ? (
-                                  <>
-                                    <Flame className="h-2.5 w-2.5" />
-                                    Trùng sát đề
-                                  </>
-                                ) : (
-                                  <>
-                                    <Target className="h-2.5 w-2.5" />
-                                    Cùng dạng thi
-                                  </>
-                                )}
-                              </span>
-                            )
-                          )}
-
-                          {item.language === 'en' && (
-                            <span className="inline-flex items-center gap-0.5 rounded-full border border-sky-300 bg-sky-50 px-1.5 py-0.5 text-[10px] font-bold text-sky-800 dark:border-sky-700/60 dark:bg-sky-950/60 dark:text-sky-300">
-                              <Globe className="h-2.5 w-2.5" />
-                              EN
-                            </span>
-                          )}
-                        </div>
-
-                        {isDone && (
-                          <span className="inline-flex items-center gap-1 rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-bold text-emerald-800 dark:bg-emerald-950/70 dark:text-emerald-300">
-                            <CheckCircle2 className="h-3 w-3" />
-                            Đã làm
-                          </span>
-                        )}
-                      </div>
-
-                      <div className="mt-2 text-xs font-bold text-teal-800 dark:text-teal-300">
-                        {patternLabel ? `Dạng: ${patternLabel}` : item.sourceLabel}
-                      </div>
-
-                      <div className="mt-1.5 line-clamp-2 text-xs leading-relaxed text-slate-700 dark:text-slate-300">
-                        <MathText text={item.question.text} />
-                      </div>
-
-                      {showBilingual && translation && (
-                        <div className="mt-1.5 line-clamp-2 rounded border border-sky-200/70 bg-sky-50/40 px-2 py-1 text-[11px] leading-relaxed text-slate-700 dark:border-sky-900/50 dark:bg-sky-950/20 dark:text-slate-300">
-                          <span className="mr-1 font-mono text-[9.5px] font-bold uppercase text-sky-700 dark:text-sky-400">
-                            {translation.lang === 'en' ? 'EN:' : 'VI:'}
-                          </span>
-                          <MathText text={translation.text} />
-                        </div>
-                      )}
-                    </div>
-
-                    <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-2.5 dark:border-slate-800">
-                      <div className="flex flex-wrap items-center gap-1">
-                        {item.sbtMatch ? (
-                          item.sbtMatch.examRefs.slice(0, 3).map((ref) => (
-                            <span
-                              key={ref}
-                              className="rounded border border-slate-200 bg-slate-50 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-slate-600 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300"
-                            >
-                              {ref}
-                            </span>
-                          ))
-                        ) : (
-                          <span className="rounded border border-slate-200 bg-slate-50 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-slate-600 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300">
-                            {item.sourceLabel}
-                          </span>
-                        )}
-                      </div>
-                      <span className="inline-flex items-center gap-1 text-[11px] font-bold text-teal-700 group-hover:underline dark:text-teal-400">
-                        Làm bài
-                        <ArrowRight className="h-3 w-3" />
-                      </span>
-                    </div>
-                  </div>
-                );
-              })}
+                    Xem thêm {Math.min(BANK_PAGE_SIZE, filteredBankItems.length - visibleCount)} câu
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setVisibleCount(filteredBankItems.length)}
+                    className="rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 transition hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
+                  >
+                    Hiện tất cả ({filteredBankItems.length})
+                  </button>
+                </div>
+              )}
             </div>
           )}
         </div>

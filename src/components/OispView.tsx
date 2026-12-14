@@ -1,4 +1,4 @@
-import React, { useState, useMemo, useCallback } from 'react';
+import React, { useState, useMemo, useCallback, useDeferredValue } from 'react';
 import {
   Languages,
   BookOpen,
@@ -147,10 +147,11 @@ export const OispView: React.FC = () => {
 
   // ==================== SUB-TAB 2: GLOSSARY & CONFUSABLE PAIRS ====================
   const [glossaryQuery, setGlossaryQuery] = useState('');
+  const deferredGlossaryQuery = useDeferredValue(glossaryQuery);
   const [glossaryTopic, setGlossaryTopic] = useState<'all' | TopicId>('all');
 
   const filteredGlossary = useMemo(() => {
-    const q = glossaryQuery.trim().toLowerCase();
+    const q = deferredGlossaryQuery.trim().toLowerCase();
     return OISP_GLOSSARY.filter((entry) => {
       if (glossaryTopic !== 'all' && entry.topic !== glossaryTopic) return false;
       if (!q) return true;
@@ -162,7 +163,7 @@ export const OispView: React.FC = () => {
         (entry.trap ? entry.trap.toLowerCase().includes(q) : false)
       );
     });
-  }, [glossaryQuery, glossaryTopic]);
+  }, [deferredGlossaryQuery, glossaryTopic]);
 
   return (
     <div className="space-y-5">
@@ -604,7 +605,7 @@ export const OispView: React.FC = () => {
               {/* Mobile Cards */}
               <div className="divide-y divide-slate-200 md:hidden dark:divide-slate-800">
                 {filteredGlossary.map((entry) => (
-                  <div key={entry.id} className="space-y-1.5 p-4">
+                  <div key={entry.id} className="cv-card space-y-1.5 p-4">
                     <div className="flex items-start justify-between gap-2">
                       <span className="font-bold text-slate-900 dark:text-slate-100">
                         {entry.en}

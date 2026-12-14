@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import {
   ArrowLeft,
   Clock,
@@ -33,6 +33,68 @@ interface Props {
 const OPTION_LABELS = ['A', 'B', 'C', 'D', 'E'] as const;
 const ALL_TOPICS: TopicId[] = ['limits', 'derivatives', 'integrals', 'applications', 'ode'];
 
+function formatTime(sec: number): string {
+  const m = Math.floor(sec / 60);
+  const s = sec % 60;
+  return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
+}
+
+interface ExamTimerProps {
+  mode: 'exam' | 'practice';
+  durationMinutes: number;
+  submitted: boolean;
+  resetKey: number;
+  elapsedRef: React.MutableRefObject<number>;
+  onTimeout: () => void;
+}
+
+const ExamTimer: React.FC<ExamTimerProps> = React.memo(
+  ({ mode, durationMinutes, submitted, resetKey, elapsedRef, onTimeout }) => {
+    const [secondsLeft, setSecondsLeft] = useState(durationMinutes * 60);
+    const [elapsedSeconds, setElapsedSeconds] = useState(0);
+    const onTimeoutRef = useRef(onTimeout);
+    onTimeoutRef.current = onTimeout;
+
+    useEffect(() => {
+      setSecondsLeft(durationMinutes * 60);
+      setElapsedSeconds(0);
+      elapsedRef.current = 0;
+    }, [durationMinutes, resetKey, elapsedRef]);
+
+    useEffect(() => {
+      if (submitted) return;
+      const timer = window.setInterval(() => {
+        elapsedRef.current += 1;
+        setElapsedSeconds(elapsedRef.current);
+        if (mode === 'exam') {
+          setSecondsLeft((s) => {
+            if (s <= 1) {
+              window.clearInterval(timer);
+              onTimeoutRef.current();
+              return 0;
+            }
+            return s - 1;
+          });
+        }
+      }, 1000);
+      return () => window.clearInterval(timer);
+    }, [submitted, mode, resetKey, elapsedRef]);
+
+    return (
+      <div
+        className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 font-mono text-sm font-bold ${
+          mode === 'exam' && secondsLeft < 300
+            ? 'border-rose-300 bg-rose-50 text-rose-700 dark:border-rose-800 dark:bg-rose-950/60 dark:text-rose-300'
+            : 'border-slate-200 bg-slate-50 text-slate-800 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200'
+        }`}
+      >
+        <Clock className="h-4 w-4" />
+        {mode === 'exam' ? formatTime(secondsLeft) : formatTime(elapsedSeconds)}
+      </div>
+    );
+  }
+);
+
 function resolveQuestionImageUrl(url: string): string {
   return url.includes('/')
     ? `${import.meta.env.BASE_URL}${url}`
@@ -52,12 +114,15 @@ export const ExamSession: React.FC<Props> = ({
   const [answers, setAnswers] = useState<Record<string, number>>({});
   const [flagged, setFlagged] = useState<Record<string, boolean>>({});
   const [submitted, setSubmitted] = useState(false);
-  const [secondsLeft, setSecondsLeft] = useState(exam.durationMinutes * 60);
-  const [elapsedSeconds, setElapsedSeconds] = useState(0);
+  const [finalElapsedSeconds, setFinalElapsedSeconds] = useState(0);
+  const [resetKey, setResetKey] = useState(0);
   const [zoomImg, setZoomImg] = useState(false);
+  const elapsedRef = useRef(0);
 
   const handleSubmit = useCallback(() => {
     if (submitted) return;
+    const finalElapsed = elapsedRef.current;
+    setFinalElapsedSeconds(finalElapsed);
     setSubmitted(true);
 
     const byTopic: Record<TopicId, { correct: number; total: number }> = {
@@ -95,30 +160,12 @@ export const ExamSession: React.FC<Props> = ({
       score10,
       correctCount,
       totalCount,
-      durationSeconds: elapsedSeconds,
+      durationSeconds: finalElapsed,
       byTopic,
     };
 
     onFinish(attempt, wrongIds, correctIds);
-  }, [submitted, exam, answers, elapsedSeconds, onFinish]);
-
-  useEffect(() => {
-    if (submitted) return;
-    const timer = window.setInterval(() => {
-      setElapsedSeconds((e) => e + 1);
-      if (mode === 'exam') {
-        setSecondsLeft((s) => {
-          if (s <= 1) {
-            window.clearInterval(timer);
-            handleSubmit();
-            return 0;
-          }
-          return s - 1;
-        });
-      }
-    }, 1000);
-    return () => window.clearInterval(timer);
-  }, [submitted, mode, handleSubmit]);
+  }, [submitted, exam, answers, onFinish]);
 
   useEffect(() => {
     setZoomImg(false);
@@ -149,12 +196,6 @@ export const ExamSession: React.FC<Props> = ({
   const answeredCount = Object.keys(answers).length;
   const chosenForCurrent = answers[currentQ.id];
   const showFeedback = submitted || (mode === 'practice' && chosenForCurrent !== undefined);
-
-  const formatTime = (sec: number) => {
-    const m = Math.floor(sec / 60);
-    const s = sec % 60;
-    return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
-  };
 
   const correctTotal = exam.questions.filter((q) => answers[q.id] === q.correctIndex).length;
   const score10 =
@@ -190,16 +231,14 @@ export const ExamSession: React.FC<Props> = ({
         </div>
 
         <div className="flex items-center gap-3">
-          <div
-            className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 font-mono text-sm font-bold ${
-              mode === 'exam' && secondsLeft < 300
-                ? 'border-rose-300 bg-rose-50 text-rose-700 dark:border-rose-800 dark:bg-rose-950/60 dark:text-rose-300'
-                : 'border-slate-200 bg-slate-50 text-slate-800 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200'
-            }`}
-          >
-            <Clock className="h-4 w-4" />
-            {mode === 'exam' ? formatTime(secondsLeft) : formatTime(elapsedSeconds)}
-          </div>
+          <ExamTimer
+            mode={mode}
+            durationMinutes={exam.durationMinutes}
+            submitted={submitted}
+            resetKey={resetKey}
+            elapsedRef={elapsedRef}
+            onTimeout={handleSubmit}
+          />
 
           {!submitted ? (
             <button
@@ -217,8 +256,8 @@ export const ExamSession: React.FC<Props> = ({
                 setAnswers({});
                 setFlagged({});
                 setSubmitted(false);
-                setSecondsLeft(exam.durationMinutes * 60);
-                setElapsedSeconds(0);
+                setFinalElapsedSeconds(0);
+                setResetKey((k) => k + 1);
                 setCurrentIdx(0);
               }}
               className="inline-flex items-center gap-1.5 rounded-lg border border-teal-700 px-3.5 py-1.5 text-xs font-bold text-teal-800 transition hover:bg-teal-50 dark:border-teal-500 dark:text-teal-300 dark:hover:bg-teal-950/50"
@@ -243,7 +282,7 @@ export const ExamSession: React.FC<Props> = ({
                   {score10} / 10
                 </span>
                 <span className="text-sm font-medium text-slate-700 dark:text-slate-300">
-                  Đúng {correctTotal}/{exam.questions.length} câu ({formatTime(elapsedSeconds)})
+                  Đúng {correctTotal}/{exam.questions.length} câu ({formatTime(finalElapsedSeconds)})
                 </span>
               </div>
             </div>

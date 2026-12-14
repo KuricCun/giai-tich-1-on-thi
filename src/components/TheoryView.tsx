@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
   Bookmark,
@@ -14,7 +14,14 @@ import {
   Timer,
   XCircle,
 } from 'lucide-react';
-import { ChapterNum, ExamAttempt, ExamSet, Question, TheoryRepeatTier } from '../types';
+import {
+  ChapterNum,
+  ExamAttempt,
+  ExamSet,
+  Question,
+  TheoryQuestionItem,
+  TheoryRepeatTier,
+} from '../types';
 import {
   THEORY_CHAPTER_EXAMS,
   THEORY_ITEMS,
@@ -46,6 +53,11 @@ type LangFilter = 'all' | 'vi' | 'en';
 
 const CHAPTERS: readonly ChapterNum[] = [1, 2, 3, 4, 5];
 const OPTION_LABELS = ['A', 'B', 'C', 'D', 'E'] as const;
+const THEORY_PAGE_SIZE = 15;
+
+function getOptionLabel(idx: number): string {
+  return OPTION_LABELS[idx] ?? String.fromCharCode(65 + idx);
+}
 
 const TIER_META: Record<TheoryRepeatTier, { label: string; badgeClass: string }> = {
   'very-high': {
@@ -98,6 +110,175 @@ function loadSavedInlineAnswers(): Record<string, number> {
   }
 }
 
+interface TheoryCardProps {
+  item: TheoryQuestionItem;
+  index: number;
+  chosen: number | undefined;
+  isBookmarked: boolean;
+  showBilingual: boolean;
+  onSelectAnswer: (itemId: string, optIdx: number) => void;
+  onToggleBookmark: (questionId: string) => void;
+}
+
+const TheoryCard: React.FC<TheoryCardProps> = React.memo(
+  ({ item, index, chosen, isBookmarked, showBilingual, onSelectAnswer, onToggleBookmark }) => {
+    const q = item.question;
+    const isAnswered = chosen !== undefined;
+    const tierInfo = TIER_META[item.repeatTier];
+    const topicMeta = TOPIC_META[item.topic];
+    const translation = getQuestionTranslation(q.id);
+    const hasBilingualOptions =
+      showBilingual &&
+      Boolean(translation) &&
+      translation!.options.some((optText, i) =>
+        isOptionTranslationMeaningful(q.options[i] ?? '', optText)
+      );
+
+    return (
+      <article className="cv-card rounded-xl border border-slate-200 bg-white p-5 transition hover:border-teal-600/35 dark:border-slate-800 dark:bg-slate-900">
+        {/* Card Meta Header */}
+        <div className="flex flex-wrap items-start justify-between gap-2 border-b border-slate-100 pb-3 dark:border-slate-800">
+          <div className="flex flex-wrap items-center gap-1.5">
+            <span className="rounded-md bg-teal-800 px-2 py-0.5 font-mono text-[11px] font-bold text-white dark:bg-teal-600">
+              #{index + 1}
+            </span>
+            <span className={`rounded-md border px-2 py-0.5 text-[11px] font-bold ${tierInfo.badgeClass}`}>
+              {tierInfo.label}
+            </span>
+            <span className="rounded-md border border-slate-300 bg-slate-100 px-2 py-0.5 font-mono text-[11px] font-bold text-slate-800 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200">
+              Ch. {item.chapter}
+            </span>
+            <span className={`rounded-md border px-2 py-0.5 text-[11px] font-semibold ${topicMeta.badgeClass}`}>
+              {topicMeta.shortLabel}
+            </span>
+            {item.language === 'en' && (
+              <span className="inline-flex items-center gap-1 rounded-md border border-sky-300 bg-sky-50 px-2 py-0.5 font-mono text-[11px] font-bold text-sky-800 dark:border-sky-800 dark:bg-sky-950/60 dark:text-sky-300">
+                <Globe className="h-3 w-3" />
+                OISP
+              </span>
+            )}
+            {item.examRefs.map((ref) => (
+              <span
+                key={ref}
+                className="rounded border border-slate-200 bg-slate-50 px-1.5 py-0.5 font-mono text-[10.5px] font-medium text-slate-600 dark:border-slate-700 dark:bg-slate-800/80 dark:text-slate-300"
+              >
+                {ref}
+              </span>
+            ))}
+          </div>
+
+          <button
+            type="button"
+            onClick={() => onToggleBookmark(q.id)}
+            className={`inline-flex shrink-0 items-center gap-1 rounded-lg border px-2.5 py-1 text-xs font-semibold transition ${
+              isBookmarked
+                ? 'border-sky-400 bg-sky-100 text-sky-900 dark:border-sky-700 dark:bg-sky-950 dark:text-sky-300'
+                : 'border-slate-200 text-slate-600 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-400 dark:hover:bg-slate-800'
+            }`}
+            title="Lưu câu hỏi để ôn lại"
+          >
+            <Bookmark className="h-3.5 w-3.5" />
+            {isBookmarked ? 'Đã lưu' : 'Lưu'}
+          </button>
+        </div>
+
+        {/* Question Text */}
+        <div className="mt-3.5 text-sm leading-relaxed font-medium text-slate-900 sm:text-[15px] dark:text-slate-100">
+          <BilingualStem text={q.text} translation={translation} showBilingual={showBilingual} />
+        </div>
+
+        {q.imageUrl && (
+          <figure className="my-3.5 flex flex-col items-center rounded-xl border border-slate-200 bg-white p-3 dark:border-slate-700">
+            <img
+              src={resolveQuestionImageUrl(q.imageUrl)}
+              alt={q.figureCaption || `Hình minh họa câu ${index + 1}`}
+              className="max-h-64 w-auto rounded object-contain"
+              loading="lazy"
+            />
+            {q.figureCaption && (
+              <figcaption className="mt-1.5 text-xs font-medium text-slate-600">
+                {q.figureCaption}
+              </figcaption>
+            )}
+          </figure>
+        )}
+
+        {/* Dynamic 4 or 5 Inline Option Buttons */}
+        <div
+          className={`mt-4 grid grid-cols-1 gap-2 ${
+            hasBilingualOptions ? 'xl:grid-cols-2' : 'sm:grid-cols-2'
+          }`}
+        >
+          {q.options.map((opt, optIdx) => {
+            const isSelected = chosen === optIdx;
+            const isCorrect = optIdx === q.correctIndex;
+
+            let btnClass =
+              'border-slate-200 bg-slate-50/50 text-slate-900 hover:border-teal-600/50 hover:bg-teal-50/40 dark:border-slate-700 dark:bg-slate-800/40 dark:text-slate-100 dark:hover:border-teal-500/50';
+            if (isAnswered) {
+              if (isCorrect) {
+                btnClass =
+                  'border-emerald-500 bg-emerald-50/90 text-emerald-950 dark:border-emerald-600 dark:bg-emerald-950/50 dark:text-emerald-100';
+              } else if (isSelected && !isCorrect) {
+                btnClass =
+                  'border-rose-500 bg-rose-50/90 text-rose-950 dark:border-rose-600 dark:bg-rose-950/50 dark:text-rose-100';
+              } else {
+                btnClass =
+                  'border-slate-200 bg-white text-slate-700 opacity-65 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-300';
+              }
+            }
+
+            return (
+              <button
+                key={optIdx}
+                type="button"
+                onClick={() => onSelectAnswer(item.id, optIdx)}
+                className={`flex items-start gap-2.5 rounded-xl border p-3 text-left text-sm transition ${btnClass}`}
+              >
+                <span
+                  className={`mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-full border font-mono text-xs font-bold ${
+                    isAnswered && isCorrect
+                      ? 'border-emerald-600 bg-emerald-600 text-white'
+                      : isAnswered && isSelected && !isCorrect
+                        ? 'border-rose-600 bg-rose-600 text-white'
+                        : 'border-slate-300 bg-white text-slate-700 dark:border-slate-600 dark:bg-slate-900 dark:text-slate-300'
+                  }`}
+                >
+                  {getOptionLabel(optIdx)}
+                </span>
+                <span className="flex-1 leading-relaxed">
+                  <BilingualOption
+                    text={opt}
+                    translatedText={translation?.options[optIdx]}
+                    transLang={translation?.lang}
+                    showBilingual={showBilingual}
+                  />
+                </span>
+                {isAnswered && isCorrect && (
+                  <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-emerald-600 dark:text-emerald-400" />
+                )}
+                {isAnswered && isSelected && !isCorrect && (
+                  <XCircle className="mt-0.5 h-4 w-4 shrink-0 text-rose-600 dark:text-rose-400" />
+                )}
+              </button>
+            );
+          })}
+        </div>
+
+        {/* Immediate KaTeX Explanation */}
+        {isAnswered && (
+          <div className="mt-3.5 rounded-xl border border-teal-200 bg-teal-50/50 p-3.5 text-sm leading-relaxed text-slate-800 dark:border-teal-900/70 dark:bg-slate-800/75 dark:text-slate-200">
+            <div className="mb-1 text-xs font-bold uppercase tracking-wider text-teal-800 dark:text-teal-300">
+              Giải thích nhanh (Đáp án {getOptionLabel(q.correctIndex)})
+            </div>
+            <MathText text={q.explanation} />
+          </div>
+        )}
+      </article>
+    );
+  }
+);
+
 export const TheoryView: React.FC<Props> = ({
   bookmarkedIds,
   wrongQuestionIds,
@@ -108,10 +289,19 @@ export const TheoryView: React.FC<Props> = ({
   const [tierFilter, setTierFilter] = useState<TierFilter>('all');
   const [langFilter, setLangFilter] = useState<LangFilter>('all');
   const [query, setQuery] = useState('');
+  const deferredQuery = useDeferredValue(query);
+  const [visibleCount, setVisibleCount] = useState(THEORY_PAGE_SIZE);
   const [inlineAnswers, setInlineAnswers] = useState<Record<string, number>>(
     loadSavedInlineAnswers
   );
   const { showBilingual, toggleBilingual } = useBilingual();
+
+  const handleSelectInlineAnswer = useCallback((itemId: string, optIdx: number) => {
+    setInlineAnswers((prev) => ({
+      ...prev,
+      [itemId]: optIdx,
+    }));
+  }, []);
 
   useEffect(() => {
     try {
@@ -137,7 +327,7 @@ export const TheoryView: React.FC<Props> = ({
   );
 
   const filteredItems = useMemo(() => {
-    const q = query.trim().toLowerCase();
+    const q = deferredQuery.trim().toLowerCase();
     return THEORY_ITEMS.filter((item) => {
       if (chapterFilter !== 'all' && item.chapter !== chapterFilter) return false;
       if (tierFilter !== 'all' && item.repeatTier !== tierFilter) return false;
@@ -153,7 +343,16 @@ export const TheoryView: React.FC<Props> = ({
         `chương ${item.chapter}`.includes(q)
       );
     });
-  }, [chapterFilter, tierFilter, langFilter, query]);
+  }, [chapterFilter, tierFilter, langFilter, deferredQuery]);
+
+  useEffect(() => {
+    setVisibleCount(THEORY_PAGE_SIZE);
+  }, [chapterFilter, tierFilter, langFilter, deferredQuery]);
+
+  const visibleItems = useMemo(
+    () => filteredItems.slice(0, visibleCount),
+    [filteredItems, visibleCount]
+  );
 
   const sessionTally = useMemo(() => {
     let correct = 0;
@@ -252,9 +451,6 @@ export const TheoryView: React.FC<Props> = ({
     setChapterFilter(ch);
     filterSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
   };
-
-  const getOptionLabel = (idx: number) =>
-    OPTION_LABELS[idx] ?? String.fromCharCode(65 + idx);
 
   if (activeSession) {
     return (
@@ -608,180 +804,44 @@ export const TheoryView: React.FC<Props> = ({
           </div>
         ) : (
           <div className="space-y-4">
-            {filteredItems.map((item, idx) => {
-              const q = item.question;
-              const chosen = inlineAnswers[item.id];
-              const isAnswered = chosen !== undefined;
-              const isBookmarked = bookmarkedSet.has(q.id);
-              const tierInfo = TIER_META[item.repeatTier];
-              const topicMeta = TOPIC_META[item.topic];
-              const translation = getQuestionTranslation(q.id);
-              const hasBilingualOptions =
-                showBilingual &&
-                Boolean(translation) &&
-                translation!.options.some((optText, i) =>
-                  isOptionTranslationMeaningful(q.options[i] ?? '', optText)
-                );
+            {visibleItems.map((item, idx) => (
+              <TheoryCard
+                key={item.id}
+                item={item}
+                index={idx}
+                chosen={inlineAnswers[item.id]}
+                isBookmarked={bookmarkedSet.has(item.question.id)}
+                showBilingual={showBilingual}
+                onSelectAnswer={handleSelectInlineAnswer}
+                onToggleBookmark={onToggleBookmark}
+              />
+            ))}
 
-              return (
-                <article
-                  key={item.id}
-                  className="rounded-xl border border-slate-200 bg-white p-5 transition hover:border-teal-600/35 dark:border-slate-800 dark:bg-slate-900"
+            {visibleCount < filteredItems.length && (
+              <div className="flex flex-wrap items-center justify-center gap-2.5 rounded-xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900">
+                <span className="text-xs text-slate-600 dark:text-slate-400">
+                  Đang hiển thị{' '}
+                  <strong className="text-slate-900 dark:text-slate-100">
+                    {visibleItems.length}
+                  </strong>{' '}
+                  / {filteredItems.length} câu
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setVisibleCount((c) => c + THEORY_PAGE_SIZE)}
+                  className="rounded-lg bg-teal-700 px-3.5 py-1.5 text-xs font-bold text-white transition hover:bg-teal-600 dark:bg-teal-600 dark:hover:bg-teal-500"
                 >
-                  {/* Card Meta Header */}
-                  <div className="flex flex-wrap items-start justify-between gap-2 border-b border-slate-100 pb-3 dark:border-slate-800">
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      <span className="rounded-md bg-teal-800 px-2 py-0.5 font-mono text-[11px] font-bold text-white dark:bg-teal-600">
-                        #{idx + 1}
-                      </span>
-                      <span
-                        className={`rounded-md border px-2 py-0.5 text-[11px] font-bold ${tierInfo.badgeClass}`}
-                      >
-                        {tierInfo.label}
-                      </span>
-                      <span className="rounded-md border border-slate-300 bg-slate-100 px-2 py-0.5 font-mono text-[11px] font-bold text-slate-800 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200">
-                        Ch. {item.chapter}
-                      </span>
-                      <span
-                        className={`rounded-md border px-2 py-0.5 text-[11px] font-semibold ${topicMeta.badgeClass}`}
-                      >
-                        {topicMeta.shortLabel}
-                      </span>
-                      {item.language === 'en' && (
-                        <span className="inline-flex items-center gap-1 rounded-md border border-sky-300 bg-sky-50 px-2 py-0.5 font-mono text-[11px] font-bold text-sky-800 dark:border-sky-800 dark:bg-sky-950/60 dark:text-sky-300">
-                          <Globe className="h-3 w-3" />
-                          OISP
-                        </span>
-                      )}
-                      {item.examRefs.map((ref) => (
-                        <span
-                          key={ref}
-                          className="rounded border border-slate-200 bg-slate-50 px-1.5 py-0.5 font-mono text-[10.5px] font-medium text-slate-600 dark:border-slate-700 dark:bg-slate-800/80 dark:text-slate-300"
-                        >
-                          {ref}
-                        </span>
-                      ))}
-                    </div>
-
-                    <button
-                      type="button"
-                      onClick={() => onToggleBookmark(q.id)}
-                      className={`inline-flex shrink-0 items-center gap-1 rounded-lg border px-2.5 py-1 text-xs font-semibold transition ${
-                        isBookmarked
-                          ? 'border-sky-400 bg-sky-100 text-sky-900 dark:border-sky-700 dark:bg-sky-950 dark:text-sky-300'
-                          : 'border-slate-200 text-slate-600 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-400 dark:hover:bg-slate-800'
-                      }`}
-                      title="Lưu câu hỏi để ôn lại"
-                    >
-                      <Bookmark className="h-3.5 w-3.5" />
-                      {isBookmarked ? 'Đã lưu' : 'Lưu'}
-                    </button>
-                  </div>
-
-                  {/* Question Text */}
-                  <div className="mt-3.5 text-sm leading-relaxed font-medium text-slate-900 sm:text-[15px] dark:text-slate-100">
-                    <BilingualStem
-                      text={q.text}
-                      translation={translation}
-                      showBilingual={showBilingual}
-                    />
-                  </div>
-
-                  {q.imageUrl && (
-                    <figure className="my-3.5 flex flex-col items-center rounded-xl border border-slate-200 bg-white p-3 dark:border-slate-700">
-                      <img
-                        src={resolveQuestionImageUrl(q.imageUrl)}
-                        alt={q.figureCaption || `Hình minh họa câu ${idx + 1}`}
-                        className="max-h-64 w-auto rounded object-contain"
-                        loading="lazy"
-                      />
-                      {q.figureCaption && (
-                        <figcaption className="mt-1.5 text-xs font-medium text-slate-600">
-                          {q.figureCaption}
-                        </figcaption>
-                      )}
-                    </figure>
-                  )}
-
-                  {/* Dynamic 4 or 5 Inline Option Buttons */}
-                  <div
-                    className={`mt-4 grid grid-cols-1 gap-2 ${
-                      hasBilingualOptions ? 'xl:grid-cols-2' : 'sm:grid-cols-2'
-                    }`}
-                  >
-                    {q.options.map((opt, optIdx) => {
-                      const isSelected = chosen === optIdx;
-                      const isCorrect = optIdx === q.correctIndex;
-
-                      let btnClass =
-                        'border-slate-200 bg-slate-50/50 text-slate-900 hover:border-teal-600/50 hover:bg-teal-50/40 dark:border-slate-700 dark:bg-slate-800/40 dark:text-slate-100 dark:hover:border-teal-500/50';
-                      if (isAnswered) {
-                        if (isCorrect) {
-                          btnClass =
-                            'border-emerald-500 bg-emerald-50/90 text-emerald-950 dark:border-emerald-600 dark:bg-emerald-950/50 dark:text-emerald-100';
-                        } else if (isSelected && !isCorrect) {
-                          btnClass =
-                            'border-rose-500 bg-rose-50/90 text-rose-950 dark:border-rose-600 dark:bg-rose-950/50 dark:text-rose-100';
-                        } else {
-                          btnClass =
-                            'border-slate-200 bg-white text-slate-700 opacity-65 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-300';
-                        }
-                      }
-
-                      return (
-                        <button
-                          key={optIdx}
-                          type="button"
-                          onClick={() =>
-                            setInlineAnswers((prev) => ({
-                              ...prev,
-                              [item.id]: optIdx,
-                            }))
-                          }
-                          className={`flex items-start gap-2.5 rounded-xl border p-3 text-left text-sm transition ${btnClass}`}
-                        >
-                          <span
-                            className={`mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-full border font-mono text-xs font-bold ${
-                              isAnswered && isCorrect
-                                ? 'border-emerald-600 bg-emerald-600 text-white'
-                                : isAnswered && isSelected && !isCorrect
-                                  ? 'border-rose-600 bg-rose-600 text-white'
-                                  : 'border-slate-300 bg-white text-slate-700 dark:border-slate-600 dark:bg-slate-900 dark:text-slate-300'
-                            }`}
-                          >
-                            {getOptionLabel(optIdx)}
-                          </span>
-                          <span className="flex-1 leading-relaxed">
-                            <BilingualOption
-                              text={opt}
-                              translatedText={translation?.options[optIdx]}
-                              transLang={translation?.lang}
-                              showBilingual={showBilingual}
-                            />
-                          </span>
-                          {isAnswered && isCorrect && (
-                            <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-emerald-600 dark:text-emerald-400" />
-                          )}
-                          {isAnswered && isSelected && !isCorrect && (
-                            <XCircle className="mt-0.5 h-4 w-4 shrink-0 text-rose-600 dark:text-rose-400" />
-                          )}
-                        </button>
-                      );
-                    })}
-                  </div>
-
-                  {/* Immediate KaTeX Explanation */}
-                  {isAnswered && (
-                    <div className="mt-3.5 rounded-xl border border-teal-200 bg-teal-50/50 p-3.5 text-sm leading-relaxed text-slate-800 dark:border-teal-900/70 dark:bg-slate-800/75 dark:text-slate-200">
-                      <div className="mb-1 text-xs font-bold uppercase tracking-wider text-teal-800 dark:text-teal-300">
-                        Giải thích nhanh (Đáp án {getOptionLabel(q.correctIndex)})
-                      </div>
-                      <MathText text={q.explanation} />
-                    </div>
-                  )}
-                </article>
-              );
-            })}
+                  Xem thêm {Math.min(THEORY_PAGE_SIZE, filteredItems.length - visibleCount)} câu
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setVisibleCount(filteredItems.length)}
+                  className="rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 transition hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
+                >
+                  Hiện tất cả ({filteredItems.length})
+                </button>
+              </div>
+            )}
           </div>
         )}
       </section>

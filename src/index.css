@@ -79,3 +79,10 @@
 .dark ::-webkit-scrollbar-thumb:hover {
   background: rgba(45, 212, 191, 0.45);
 }
+
+/* Skip layout/paint for offscreen question cards in large lists */
+.cv-card {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 220px;
+}
+
