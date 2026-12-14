@@ -1,0 +1,81 @@
+@import "tailwindcss";
+@import "katex/dist/katex.min.css";
+@custom-variant dark (&:where(.dark, .dark *));
+
+@layer base {
+  :root {
+    color-scheme: light;
+    --bg-canvas: #f3f8f7;
+    --bg-surface: #ffffff;
+    --bg-subtle: #e7f1ef;
+    --text-primary: #0f1f24;
+    --text-secondary: #435b63;
+    --border-default: #cfe0dd;
+    --accent-primary: #0f766e;
+    --accent-secondary: #0284c7;
+  }
+
+  .dark {
+    color-scheme: dark;
+    --bg-canvas: #081215;
+    --bg-surface: #0f1d22;
+    --bg-subtle: #162930;
+    --text-primary: #edf7f5;
+    --text-secondary: #98b4bc;
+    --border-default: #213942;
+    --accent-primary: #2dd4bf;
+    --accent-secondary: #38bdf8;
+  }
+
+  html,
+  body {
+    font-family: 'Be Vietnam Pro', system-ui, -apple-system, sans-serif;
+    background-color: var(--bg-canvas);
+    color: var(--text-primary);
+  }
+
+  code,
+  pre,
+  .font-mono {
+    font-family: 'JetBrains Mono', ui-monospace, monospace;
+  }
+}
+
+/* Custom KaTeX tweaks for clean readability */
+.katex-display {
+  margin: 0.5rem 0;
+  overflow-x: auto;
+  overflow-y: hidden;
+  padding: 0.25rem 0;
+}
+
+.katex {
+  font-size: 1.04em;
+}
+
+/* Subtle custom scrollbar */
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: rgba(15, 118, 110, 0.28);
+  border-radius: 9999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(15, 118, 110, 0.48);
+}
+
+.dark ::-webkit-scrollbar-thumb {
+  background: rgba(45, 212, 191, 0.25);
+}
+
+.dark ::-webkit-scrollbar-thumb:hover {
+  background: rgba(45, 212, 191, 0.45);
+}
